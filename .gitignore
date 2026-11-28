@@ -1,0 +1,21 @@
+# Build artifacts & fetched dependencies
+build/
+cmake-build-*/
+.cache/
+
+# OS & editor files
+.DS_Store
+imgui.ini
+*.swp
+*~
+.vscode/
+.idea/
+
+# Runtime transfer payloads & temporary partial files (keep CSV benchmark reports)
+*.part
+transfers/server_storage/*
+!transfers/server_storage/.gitkeep
+transfers/client_downloads/*
+!transfers/client_downloads/.gitkeep
+transfers/test_*
+transfers/bench_tmp/
