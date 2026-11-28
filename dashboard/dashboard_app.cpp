@@ -503,9 +503,13 @@ void DashboardApp::renderTopBar() {
         if (ImGui::Button("Stop Local Server")) {
             local_server_->stop();
             local_server_.reset();
+            std::lock_guard<std::mutex> lk(state_mutex_);
+            status_banner_ = "Local server stopped.";
+            status_is_error_ = false;
+        } else {
+            ImGui::SameLine();
+            ImGui::TextColored(kColMuted, "(Clients:%zu)", local_server_->activeTcpClients());
         }
-        ImGui::SameLine();
-        ImGui::TextColored(kColMuted, "(Clients:%zu)", local_server_->activeTcpClients());
     }
 
     ImGui::SameLine(0, 16);
@@ -566,6 +570,7 @@ void DashboardApp::renderTransferPanel() {
     if (ImGui::Button("Refresh Files")) {
         refreshRemoteFiles();
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     bool has_sel = false;
     {
@@ -573,11 +578,10 @@ void DashboardApp::renderTransferPanel() {
         has_sel = (selected_remote_idx_ >= 0 &&
                    selected_remote_idx_ < static_cast<int>(remote_files_.size()));
     }
-    ImGui::BeginDisabled(!has_sel);
+    ImGui::BeginDisabled(busy || !connected || !has_sel);
     if (ImGui::Button("Download")) {
         startAsyncDownload();
     }
-    ImGui::EndDisabled();
     ImGui::EndDisabled();
 
     // Remote files mini-table
@@ -1015,8 +1019,17 @@ void DashboardApp::startAsyncUpload() {
                 status_is_error_ = true;
             }
         }
+        if (res && client_->isTcpConnected()) {
+            auto lres = client_->listRemoteFiles();
+            if (lres) {
+                std::lock_guard<std::mutex> lk(state_mutex_);
+                remote_files_ = std::move(lres.value);
+                if (selected_remote_idx_ >= static_cast<int>(remote_files_.size())) {
+                    selected_remote_idx_ = -1;
+                }
+            }
+        }
         worker_busy_.store(false);
-        refreshRemoteFiles();
     });
 }
 
@@ -1045,18 +1058,20 @@ void DashboardApp::startAsyncDownload() {
         };
 
         auto res = client_->downloadFile(rname, dest, mode, cb, &cancel_requested_);
-        std::lock_guard<std::mutex> lk(state_mutex_);
-        if (res) {
-            status_banner_ = "Downloaded '" + rname + "' (" +
-                             std::to_string(static_cast<int>(res.value.avg_throughput_mbps)) +
-                             " Mbps, SHA256=" + (res.value.sha256_verified ? "OK)" : "FAIL)");
-            status_is_error_ = false;
-        } else {
-            live_progress_.state = TransferState::FAILED;
-            live_progress_.error_message = res.status.message;
-            has_transfer_ = true;
-            status_banner_ = "Download failed: " + res.status.message;
-            status_is_error_ = true;
+        {
+            std::lock_guard<std::mutex> lk(state_mutex_);
+            if (res) {
+                status_banner_ = "Downloaded '" + rname + "' (" +
+                                 std::to_string(static_cast<int>(res.value.avg_throughput_mbps)) +
+                                 " Mbps, SHA256=" + (res.value.sha256_verified ? "OK)" : "FAIL)");
+                status_is_error_ = false;
+            } else {
+                live_progress_.state = TransferState::FAILED;
+                live_progress_.error_message = res.status.message;
+                has_transfer_ = true;
+                status_banner_ = "Download failed: " + res.status.message;
+                status_is_error_ = true;
+            }
         }
         worker_busy_.store(false);
     });
@@ -1098,8 +1113,17 @@ void DashboardApp::startAsyncBenchmark() {
             std::error_code ec;
             std::filesystem::remove(target_file, ec);
         }
+        if (res && client_->isTcpConnected()) {
+            auto lres = client_->listRemoteFiles();
+            if (lres) {
+                std::lock_guard<std::mutex> lk(state_mutex_);
+                remote_files_ = std::move(lres.value);
+                if (selected_remote_idx_ >= static_cast<int>(remote_files_.size())) {
+                    selected_remote_idx_ = -1;
+                }
+            }
+        }
         worker_busy_.store(false);
-        refreshRemoteFiles();
     });
 }
 
